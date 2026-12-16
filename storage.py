@@ -278,10 +278,18 @@ class Storage:
 
     def _search(self, table, query):
         _validate_table(table)
-        q = f'%{query.lower()}%'
+        # Экранируем спецсимволы LIKE: иначе запрос '%' или '_' находит всё
+        esc = (str(query).lower()
+               .replace('\\', '\\\\')
+               .replace('%', '\\%')
+               .replace('_', '\\_'))
+        q = f'%{esc}%'
         with self.lock:
             cur = self.conn.cursor()
-            cur.execute(f'SELECT key, value FROM {table} WHERE LOWER(key) LIKE ? OR LOWER(value) LIKE ?', (q, q))
+            cur.execute(
+                f"SELECT key, value FROM {table} "
+                "WHERE LOWER(key) LIKE ? ESCAPE '\\' OR LOWER(value) LIKE ? ESCAPE '\\'",
+                (q, q))
             return cur.fetchall()
 
     # ── Bot state ──
@@ -1029,6 +1037,26 @@ class Storage:
             cur.execute('SELECT * FROM pm_msg_cache WHERE msg_id = ? ORDER BY date DESC LIMIT 1', (int(msg_id),))
             row = cur.fetchone()
             return dict(row) if row else None
+
+    def get_pm_cached_matches_by_msg(self, msg_id):
+        """Все записи кэша с таким msg_id из разных чатов.
+
+        У Telegram msg_id уникален только внутри чата, поэтому по одному
+        номеру нельзя выбрать правильный чат, если совпадений несколько."""
+        with self.lock:
+            cur = self.conn.cursor()
+            cur.execute('SELECT * FROM pm_msg_cache WHERE msg_id = ? ORDER BY date DESC', (int(msg_id),))
+            return [dict(row) for row in cur.fetchall()]
+
+    def all_pm_media_files(self):
+        """Пути всех сохранённых медиа из кэша ЛС (для очистки при resetdata)."""
+        with self.lock:
+            cur = self.conn.cursor()
+            cur.execute(
+                'SELECT media_file FROM pm_msg_cache '
+                'WHERE media_file IS NOT NULL AND media_file != ""'
+            )
+            return [r[0] for r in cur.fetchall() if r[0]]
 
     def delete_pm_cached(self, chat_id, msg_id):
         with self.lock:

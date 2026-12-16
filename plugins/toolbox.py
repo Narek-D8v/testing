@@ -379,15 +379,30 @@ async def uuid_cmd(e):
 async def color_cmd(e):
 
     raw = e.pattern_match.group(1).strip().replace(' ', '')
-    if raw.startswith('#'):
-        h = raw.lstrip('#')
-        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-        hex_val = raw.upper()
-    else:
-        raw = raw.removeprefix('rgb(').removesuffix(')')
-        r, g, b = map(int, raw.split(','))
-        hex_val = f"#{r:02X}{g:02X}{b:02X}"
+    try:
+        if raw.startswith('#'):
+            h = raw.lstrip('#')
+            if len(h) == 3:
+                h = ''.join(c * 2 for c in h)
+            if len(h) != 6:
+                raise ValueError("Нужен HEX из 6 цифр, например #FF8800")
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            hex_val = '#' + h.upper()
+        else:
+            raw = raw.removeprefix('rgb(').removesuffix(')')
+            parts = raw.split(',')
+            if len(parts) != 3:
+                raise ValueError("Нужно 3 числа: rgb(255, 136, 0)")
+            r, g, b = map(int, parts)
+            if not all(0 <= c <= 255 for c in (r, g, b)):
+                raise ValueError("Каждое число RGB должно быть от 0 до 255")
+            hex_val = f"#{r:02X}{g:02X}{b:02X}"
+    except ValueError as ex:
+        await respond(e, ui.err(str(ex), title="Цвет",
+                                 hint="`!color #FF8800` или `!color rgb(255, 136, 0)`"))
+        return
     msg = await respond(e, ui.card("⏳ Цвет", "генерирую образец…"))
+    path = None
     try:
         os.makedirs(MEDIA_DIR, exist_ok=True)
         path = os.path.join(MEDIA_DIR, f'color_{int(time.time())}.png')
@@ -400,9 +415,14 @@ async def color_cmd(e):
         await client.send_file(e.chat_id, path,
             caption=ui.card(f"🎨 {hex_val}", ui.rows(("RGB", f"`rgb({r}, {g}, {b})`"))))
         await msg.delete()
-        os.remove(path)
     except Exception as ex:
         await msg.edit(ui.err(f"{ex}", title="Цвет"))
+    finally:
+        if path and os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
     db.bump_stat('cmds')
 
 

@@ -33,7 +33,9 @@ def _platform_key(url):
 
 
 async def run_download(event_edit_func, url, mode='video', quality=None, timeout=600):
-    _ensure_runtime()  # ffmpeg/JS-рантайм/yt-dlp — только на реальной загрузке
+    # ffmpeg/JS-рантайм/yt-dlp — только на реальной загрузке; в отдельном
+    # потоке, чтобы subprocess/pip не блокировали loop и остальные чаты
+    await asyncio.to_thread(_ensure_runtime)
     key = _platform_key(url)
     lock = _DL_LOCKS.setdefault(key, asyncio.Lock())
     _dl_pending[key] += 1
@@ -139,7 +141,15 @@ async def _run_download_impl(event_edit_func, url, mode='video', quality=None, t
         logger.warning(f"[download] file not found or empty after download: {url}")
         return None
     except asyncio.TimeoutError:
-        await event_edit_func(ui.err("Превышено время ожидания (10 мин).",
+        # Останавливаем прогресс: хук yt-dlp прервёт рабочий поток, иначе он
+        # продолжит качать файл в фоне после таймаута.
+        try:
+            _p = _current_progress.get(None)
+            if _p is not None:
+                _p.stop()
+        except Exception:
+            pass
+        await event_edit_func(ui.err(f"Превышено время ожидания ({timeout} с).",
                                      title="Загрузка",
                                      hint="`!dl <URL>` — повторить попытку"))
         logger.warning(f"Download timeout: {url}")

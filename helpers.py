@@ -26,9 +26,11 @@ def t(ru, en):
 _pm_suppress_delete = set()
 
 
-def suppress_pm_delete(msg_id):
+def suppress_pm_delete(msg_id, chat_id=None):
+    """Помечает удаление как сделанное самим ботом (ключ — чат + сообщение)."""
     try:
-        _pm_suppress_delete.add(int(msg_id))
+        key = (int(chat_id) if chat_id is not None else None, int(msg_id))
+        _pm_suppress_delete.add(key)
     except Exception:
         return
     if len(_pm_suppress_delete) > 5000:
@@ -270,7 +272,7 @@ async def shadow_delete_msg(msg, delay=None):
     d = delay or state.shadow_delay or 5
     await asyncio.sleep(d)
     try:
-        suppress_pm_delete(getattr(msg, 'id', 0))
+        suppress_pm_delete(getattr(msg, 'id', 0), getattr(msg, 'chat_id', None))
         await msg.delete()
     except Exception as ex:
         # сообщение уже удалено / нет прав — это норма, но молча терять

@@ -8,6 +8,18 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+
+def _int_env(name, default):
+    """Целое из переменной окружения; при ошибке — значение по умолчанию."""
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == '':
+        return default
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning(f"{name}={raw!r} — не целое число, использую {default}")
+        return default
+
 # Корень проекта: им пользуются блокировка экземпляра и пути к cookies,
 # чтобы не зависеть от текущей рабочей директории процесса.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -15,7 +27,7 @@ LOCK_PATH = os.path.join(BASE_DIR, 'bot.lock')
 
 API_ID = os.environ.get('API_ID')
 API_HASH = os.environ.get('API_HASH')
-PORT = int(os.environ.get('PORT', 8080))
+PORT = _int_env('PORT', 8080)
 STRING_SESSION = os.environ.get('STRING_SESSION')
 OWNER_ID_RAW = os.environ.get('OWNER_ID')
 MEDIA_DIR = os.environ.get('MEDIA_DIR', './media')
@@ -50,7 +62,7 @@ PROXY_LIST = [p.strip() for p in os.environ.get('PROXY_LIST', '').split(',') if 
 
 MAX_COOLDOWN_ENTRIES = 500
 # Лимит отправки: для user-аккаунтов Telegram — до 4 ГБ
-MAX_FILE_SIZE_MB = int(os.environ.get('MAX_FILE_SIZE_MB', '4096'))
+MAX_FILE_SIZE_MB = _int_env('MAX_FILE_SIZE_MB', 4096)
 
 # Язык ответов бота: ru (по умолчанию) | en — см. helpers.t()
 BOT_LANG = (os.environ.get('BOT_LANG') or 'ru').strip().lower()
@@ -121,9 +133,9 @@ try:
 except (TypeError, ValueError):
     AI_TEMPERATURE = 0.9
 AI_TTS_VOICE = os.environ.get('AI_TTS_VOICE', 'ru-RU-SvetlanaNeural').strip()
-AI_MAX_HISTORY = int(os.environ.get('AI_MAX_HISTORY', '200') or 200)
+AI_MAX_HISTORY = _int_env('AI_MAX_HISTORY', 200)
 # Сколько секунд не отвечать одному собеседнику повторно (анти-флуд)
-AI_AUTO_COOLDOWN = int(os.environ.get('AI_AUTO_COOLDOWN', '15') or 15)
+AI_AUTO_COOLDOWN = _int_env('AI_AUTO_COOLDOWN', 15)
 # Настроен ли хотя бы один провайдер: без ключей не копим историю ЛС.
 AI_ENABLED = bool(GEMINI_API_KEY or OPENROUTER_API_KEY)
 # Анализ эмодзи-реакций в ЛС (короткий опрос каждые ~25 с)

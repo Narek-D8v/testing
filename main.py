@@ -55,14 +55,19 @@ _pm_delete_worker_started = False
 _pm_delete_seen = {}
 
 
-def _pm_delete_is_new(msg_id, ttl=20):
+def _pm_delete_is_new(chat_id, msg_id, ttl=20):
+    """Дедуп уведомлений об удалении. Ключ — (chat_id, msg_id): msg_id
+    уникален только внутри чата, поэтому без chat_id разные чаты глушили друг друга."""
     now = time.monotonic()
     for k in [k for k, v in _pm_delete_seen.items() if now - v > ttl]:
         _pm_delete_seen.pop(k, None)
-    mid = int(msg_id)
-    if mid in _pm_delete_seen:
+    try:
+        key = (int(chat_id), int(msg_id))
+    except (TypeError, ValueError):
         return False
-    _pm_delete_seen[mid] = now
+    if key in _pm_delete_seen:
+        return False
+    _pm_delete_seen[key] = now
     return True
 
 
@@ -74,8 +79,12 @@ async def _enqueue_pm_delete(chat_id, msg_id, old=None, username=None, event_sen
         mid = int(msg_id)
     except Exception:
         return
-    if mid in _pm_suppress_delete:
+    if mid in _pm_suppress_delete or (int(chat_id) if str(chat_id).lstrip('-').isdigit() else None, mid) in _pm_suppress_delete:
         _pm_suppress_delete.discard(mid)
+        try:
+            _pm_suppress_delete.discard((int(chat_id), mid))
+        except (TypeError, ValueError):
+            pass
         logger.debug(f"[PM-DEL] msg={mid} удалён самим ботом — пропуск")
         return
     if old is None:
@@ -83,7 +92,7 @@ async def _enqueue_pm_delete(chat_id, msg_id, old=None, username=None, event_sen
             old = db.get_pm_cached(chat_id, mid)
         except Exception:
             old = None
-    if not _pm_delete_is_new(mid):
+    if not _pm_delete_is_new(chat_id, mid):
         logger.debug(f"[PM-DEL] msg={mid} уже обработан, дедуп")
         return
     await ensure_pm_delete_worker()
@@ -192,12 +201,38 @@ def release_instance_lock(path=LOCK_PATH):
         logger.debug(f"[LOCK] не удалось удалить {path}: {ex}")
 
 
-def acquire_instance_lock(path=LOCK_PATH, stale_after=6 * 3600):
-    """Пишет PID в bot.lock и снимает файл при выходе.
+def _pid_alive(pid):
+    """Проверка, жив ли процесс с таким PID (Windows и POSIX)."""
+    if pid <= 0:
+        return False
+    if os.name == 'nt':
+        try:
+            import ctypes
+            SYNCHRONIZE = 0x00100000
+            handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, int(pid))
+            if not handle:
+                return False
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
-    Раньше файл создавался и сразу же удалялся в том же блоке, поэтому
-    предупреждение о втором экземпляре не срабатывало никогда — а именно
-    он приводит к AuthKeyDuplicatedError и отзыву сессионного ключа.
+
+def acquire_instance_lock(path=LOCK_PATH, stale_after=6 * 3600):
+    """Пишет PID в bot.lock и не даёт запустить второй экземпляр.
+
+    Второй экземпляр с той же сессией приводит к AuthKeyDuplicatedError
+    и отзыву сессионного ключа, поэтому живой чужой lock — стоп-сигнал.
+    Возвращает True, если можно продолжать запуск.
     """
     if os.path.exists(path):
         pid = _read_lock_pid(path)
@@ -205,17 +240,19 @@ def acquire_instance_lock(path=LOCK_PATH, stale_after=6 * 3600):
             age = time.time() - os.path.getmtime(path)
         except OSError:
             age = stale_after + 1
-        if pid and pid != os.getpid() and age <= stale_after:
-            print(f"⚠️ bot.lock принадлежит процессу {pid} (обновлён {int(age)}с назад).")
-            print("   Возможно, другой экземпляр бота уже работает с той же сессией.")
-            print("   Это частая причина AuthKeyDuplicatedError. Останови второй экземпляр, затем удали bot.lock.")
+        if pid and pid != os.getpid() and age <= stale_after and _pid_alive(pid):
+            print(f"❌ bot.lock принадлежит работающему процессу {pid} (обновлён {int(age)}с назад).")
+            print("   Другой экземпляр бота уже использует ту же сессию.")
+            print("   Останови его (или удали bot.lock, если уверен, что процесс мёртв) и запусти снова.")
+            return False
     try:
         with open(path, 'w', encoding='utf-8') as f:
             f.write(str(os.getpid()))
     except OSError as ex:
         logger.warning(f"[LOCK] не удалось записать {path}: {ex}")
-        return
+        return True
     atexit.register(release_instance_lock, path)
+    return True
 
 
 async def _restore_media_to_notify(old, chat_id, msg_id, text_note):
@@ -276,10 +313,19 @@ async def pm_delete_raw_update(e):
         user_cache = {}  # sender_id → username: один GetUsers на отправителя в пакете
         for msg_id in msg_ids:
             try:
-                old = db.get_pm_cached_by_msg(msg_id)
-                if not old:
+                matches = db.get_pm_cached_matches_by_msg(msg_id)
+                if not matches:
                     logger.debug(f"[PM-DEL-RAW] msg={msg_id} нет в кэше ЛС — пропуск (не ЛС или старое)")
                     continue
+                if len(matches) > 1:
+                    # msg_id совпадает в нескольких чатах (ID уникальны только
+                    # внутри чата), а в UpdateDeleteMessages нет peer. Не гадаем,
+                    # чтобы не отправить уведомление в чужой чат.
+                    logger.warning(
+                        f"[PM-DEL-RAW] msg={msg_id} найден в {len(matches)} чатах — неоднозначно, пропуск"
+                    )
+                    continue
+                old = matches[0]
                 if not db.pm_chat_monitored(old.get('chat_id')):
                     # чат выключен из !pmwatch: удаление не оповещаем
                     try:
@@ -397,7 +443,7 @@ async def _pm_delete_worker():
             except Exception as e:
                 logger.debug(f"[PM-DEL-WORKER] delete cache err: {e}")
 
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.1)
         except Exception as ex:
             logger.error(f"Ошибка в воркере pm_delete_worker: {ex}")
         finally:
@@ -502,13 +548,20 @@ def home():
 @app.route('/stats')
 def stats_route():
     """Дашборд статистики: команды, активные треки, напоминания, размер media/."""
+    import hmac
     if WEB_TOKEN:
         given = request.args.get('token') or request.headers.get('X-Token', '')
-        if given != WEB_TOKEN:
+        if not hmac.compare_digest(str(given), WEB_TOKEN):
             return {'error': 'unauthorized'}, 401
-    elif request.remote_addr not in ('127.0.0.1', '::1'):
-        # токен не задан — панель только с localhost
-        return {'error': 'unauthorized: задай WEB_TOKEN в .env'}, 401
+    else:
+        # Токен не задан — только локальные запросы. За reverse-proxy
+        # remote_addr тоже 127.0.0.1, поэтому проверяем X-Forwarded-For.
+        remote = request.remote_addr or ''
+        if remote not in ('127.0.0.1', '::1'):
+            return {'error': 'unauthorized: задай WEB_TOKEN в .env'}, 401
+        xff = (request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+        if xff and xff not in ('127.0.0.1', '::1'):
+            return {'error': 'unauthorized: задай WEB_TOKEN в .env'}, 401
     s = db.all_stats()
     media_bytes = 0
     try:
@@ -930,7 +983,8 @@ if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
 
     _base = os.path.dirname(os.path.abspath(__file__))
-    acquire_instance_lock(LOCK_PATH)
+    if not acquire_instance_lock(LOCK_PATH):
+        sys.exit(1)
 
     try:
         client.start()

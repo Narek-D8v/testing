@@ -137,13 +137,16 @@ class Notifier:
 
     @staticmethod
     def _truncate_html(s: str, limit: int = 1000) -> str:
-        """Усечение caption под лимит Bot API (1024) без разрезания тега."""
+        """Усечение caption под лимит Bot API (1024) без разрезания тега/сущности."""
         if len(s) <= limit:
             return s
         cut = s[:limit]
         last = cut.rfind('<')
         if last != -1 and '>' not in cut[last:]:
             cut = cut[:last]
+        amp = cut.rfind('&')
+        if amp != -1 and ';' not in cut[amp:]:
+            cut = cut[:amp]
         return cut.rstrip() + '…'
 
     async def send_document(self, path: str, caption: str, chat_id=None):
@@ -207,8 +210,20 @@ class Notifier:
 
     @staticmethod
     def _cap(s: str, limit: int) -> str:
-        """Усечение текста с многоточием (лимит sendMessage — 4096)."""
-        return s if len(s) <= limit else s[:limit - 1] + '…'
+        """Усечение текста с многоточием (лимит sendMessage — 4096).
+
+        Не разрезает HTML-тег и сущность вида &amp;: обрезанный тег ломает
+        parse_mode=HTML и Bot API отвечает 400."""
+        if len(s) <= limit:
+            return s
+        cut = s[:limit - 1]
+        last = cut.rfind('<')
+        if last != -1 and '>' not in cut[last:]:
+            cut = cut[:last]
+        amp = cut.rfind('&')
+        if amp != -1 and ';' not in cut[amp:]:
+            cut = cut[:amp]
+        return cut + '…'
 
     async def send(self, text: str, preview: bool = False, buttons=None,
                    business_connection_id=None, chat_id=None, return_data=False):
@@ -356,7 +371,9 @@ class Notifier:
                  "allowed_updates": ["callback_query", "message", "business_connection"]},
                 timeout=poll_timeout + 10,
             )
-            if data is None:
+            if not isinstance(data, dict) or not data.get('ok'):
+                # Сетевая ошибка, неверный токен, 409 Conflict (вебхук/второй
+                # поллер) — пауза обязательна, иначе горячий цикл запросов.
                 await asyncio.sleep(3)
                 continue
             await self._process_updates(data.get('result'), handler, message_handler)

@@ -101,7 +101,9 @@ async def playlist_cmd(e):
             opts = {
                 'quiet': True,
                 'no_warnings': True,
-                'noplaylist': True,
+                # noplaylist=False: иначе yt-dlp вернёт только один ролик
+                # и в плейлисте не будет списка entries
+                'noplaylist': False,
                 'nocheckcertificate': True,
                 'cachedir': False,
                 'extract_flat': True,
@@ -109,17 +111,22 @@ async def playlist_cmd(e):
                 'cookiefile': _COOKIES_PATH if _COOKIES_VALID else None,
             }
             with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+                info = ydl.extract_info(url, download=False) or {}
                 title = info.get('title', '')
-                entries = info.get('entries', [])
+                entries = info.get('entries') or []
                 video_urls = []
                 for entry in entries:
-                    if entry and entry.get('url'):
+                    if not entry:
+                        continue
+                    if entry.get('url'):
                         video_urls.append(entry['url'])
-                    elif entry and entry.get('webpage_url'):
+                    elif entry.get('webpage_url'):
                         video_urls.append(entry['webpage_url'])
-                    elif entry and entry.get('id'):
+                    elif entry.get('id'):
                         video_urls.append(f'https://youtube.com/watch?v={entry["id"]}')
+                # Ссылка на один ролик: entries нет — добавляем сам ролик
+                if not video_urls and info.get('webpage_url'):
+                    video_urls.append(info['webpage_url'])
                 return title, video_urls
 
         title, video_urls = await asyncio.to_thread(_get_playlist_info)

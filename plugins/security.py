@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from urllib.parse import quote
 
 import aiohttp
 from telethon import events
@@ -158,7 +159,7 @@ async def check_email_cmd(e):
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
-                f'https://api.xposedornot.com/v1/check-email/{email}',
+                f'https://api.xposedornot.com/v1/check-email/{quote(email, safe="")}',
                 params={'details': 'true'},
                 timeout=aiohttp.ClientTimeout(total=15)
             ) as resp:
@@ -213,7 +214,7 @@ async def protect_cmd(e):
         if core._protect_task and not core._protect_task.done():
             await respond(e, ui.warn("Защита уже включена.", title="Protect"))
             return
-        dialogs = await client.get_dialogs(limit=1000)
+        dialogs = await client.get_dialogs()
         db.clear_protected_chats()
         for d in dialogs:
             db.add_protected_chat(d.id)
@@ -270,7 +271,7 @@ async def sessions_monitor():
 async def protect_monitor():
     while True:
         try:
-            current = {d.id for d in await client.get_dialogs(limit=1000)}
+            current = {d.id for d in await client.get_dialogs()}
             protected = set(db.get_protected_chat_ids())
             missing = protected - current
             for cid in missing:

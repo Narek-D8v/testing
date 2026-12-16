@@ -15,6 +15,7 @@ import tempfile
 import time
 
 from telethon import events
+from telethon.errors import FloodWaitError
 from telethon.tl.types import (
     PeerUser,
     ReactionEmpty,
@@ -185,6 +186,8 @@ async def _grab_history(uid, n):
             pulled += 1
             if pulled % 50 == 0:
                 await asyncio.sleep(0.1)
+    except FloodWaitError as ex:
+        logger.warning(f'AI grab_history FloodWait: {ex.seconds}s')
     except Exception as ex:
         logger.debug(f'AI grab_history: {ex}')
     return db.get_ai_msgs(uid, limit=n)
@@ -395,7 +398,7 @@ async def ai_private_middleware(event):
     # Без ключей не собираем личные сообщения в AI-историю: иначе бот
     # хранит чужие тексты, хотя AI-команды всё равно недоступны. `!sync`
     # и `!style` пишут историю явно по команде.
-    if AI_ENABLED:
+    if AI_ENABLED and db.pm_chat_monitored(peer_id):
         _poll_bump(peer_id)
         try:
             db.save_ai_msg(peer_id, sender_id, text[:1000], msg_id=event.id)
@@ -664,9 +667,15 @@ async def _reaction_poll_cycle():
             continue
         try:
             msgs = await client.get_messages(peer_id, limit=20)
+        except FloodWaitError as ex:
+            logger.warning(f'AI poll FloodWait: {ex.seconds}s')
+            await asyncio.sleep(min(ex.seconds + 1, 60))
+            continue
         except Exception as ex:
             logger.debug(f'AI poll {peer_id}: {ex}')
             continue
+        # Небольшая пауза между чатами, чтобы не собрать FloodWait
+        await asyncio.sleep(0.2)
         for msg in msgs or ():
             if not msg or getattr(msg, 'out', False):
                 continue
@@ -698,10 +707,10 @@ async def summary_cmd(e):
     n = min(int(n or 20), AI_MAX_HISTORY)
     hist = db.get_ai_msgs(target.id, limit=n)
     if len(hist) < 3:
-        await respond(e, ui.err(f'Мало сообщений в базе ({len(hist)}).',
-                                title='Выжимка'))
-        await e.reply(f'Сначала: `!sync @{getattr(target, "username", None) or target.id} {n}`',
-                      parse_mode='md')
+        await respond(e, ui.err(
+            f'Мало сообщений в базе ({len(hist)}).',
+            title='Выжимка',
+            hint=f'Сначала: `!sync @{getattr(target, "username", None) or target.id} {n}`'))
         return
     me = await _me()
     text = transcript(hist, me.id, 200)
@@ -1055,6 +1064,12 @@ async def sync_cmd(e):
             saved += 1
             if saved % 50 == 0:
                 await asyncio.sleep(0.2)
+    except FloodWaitError as ex:
+        await _finish(
+            msg,
+            f'❌ Telegram просит подождать {ex.seconds} с. Повтори !sync позже.',
+            parse_mode=None)
+        return
     except Exception as ex:
         await _finish(msg, f'❌ Не удалось синхронизировать: {ex}', parse_mode=None)
         return

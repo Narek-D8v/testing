@@ -174,6 +174,19 @@ _watch_task = None
 _protect_task = None
 
 
+class _NoopMessage:
+    """Заглушка вместо неотправленного сообщения: edit/delete ничего не делают."""
+
+    async def edit(self, *args, **kwargs):
+        return None
+
+    async def delete(self, *args, **kwargs):
+        return None
+
+
+_NOOP_MESSAGE = _NoopMessage()
+
+
 def owner_filter(event):
     if state.cover_enabled:
         text = event.raw_text or ''
@@ -220,7 +233,10 @@ async def respond(event, text, **kwargs):
             return await _client.send_message(chat_id, str(text))
     except Exception:
         pass
-    return None
+    # Все способы не сработали. Возвращаем безопасную заглушку, чтобы
+    # вызывающий код (`msg = await respond(...)`; `msg.edit(...)`) не падал
+    # с AttributeError.
+    return _NOOP_MESSAGE
 
 
 _translator = {}

@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 import aiohttp
@@ -128,38 +129,46 @@ else:
 # поэтому без ffmpeg/node не стартовало вообще ничего, а импорт в тестах
 # и в utils/core платил за чужие зависимости.
 _runtime_ready = False
+_runtime_lock = threading.Lock()
 
 
 def _ensure_runtime():
     """Ленивая инициализация: JS-рантаймы, ffmpeg, версия и обновление yt-dlp.
-    Идемпотентна; вызывается на первой реальной загрузке."""
+    Идемпотентна; вызывается на первой реальной загрузке.
+
+    Блокирующая (subprocess/pip), поэтому из корутин её зовут через
+    asyncio.to_thread. Флаг готовности ставится только в конце и под lock,
+    чтобы параллельные загрузки не запускали инициализацию дважды."""
     global _runtime_ready, _HAS_FFMPEG
     if _runtime_ready:
         return
-    _runtime_ready = True
-    _ensure_cookies_from_env()
-    if os.environ.get('UPDATE_YTDLP', '').strip().lower() in ('1', 'true', 'yes', 'on'):
-        _update_ytdlp()
-    try:
-        logger.info(f"yt-dlp version: {yt_dlp.version.__version__}")
-    except Exception:
-        logger.info("yt-dlp version: unknown")
-    for _rt in ('node', 'deno'):
+    with _runtime_lock:
+        if _runtime_ready:
+            return
+        _ensure_cookies_from_env()
+        if os.environ.get('UPDATE_YTDLP', '').strip().lower() in ('1', 'true', 'yes', 'on'):
+            _update_ytdlp()
         try:
-            r = subprocess.run([_rt, '--version'], capture_output=True, check=False, timeout=5)
-            if r.returncode == 0:
-                _JS_RUNTIMES[_rt] = {}
-                logger.info(f"JS runtime: {_rt} найден")
-        except (FileNotFoundError, OSError):
+            logger.info(f"yt-dlp version: {yt_dlp.version.__version__}")
+        except Exception:
+            logger.info("yt-dlp version: unknown")
+        for _rt in ('node', 'deno'):
+            try:
+                r = subprocess.run([_rt, '--version'], capture_output=True, check=False, timeout=5)
+                if r.returncode == 0:
+                    _JS_RUNTIMES[_rt] = {}
+                    logger.info(f"JS runtime: {_rt} найден")
+            except (FileNotFoundError, OSError):
+                pass
+        if not _JS_RUNTIMES:
+            logger.warning("JS runtime не найден (node/deno) — установи для лучшей совместимости с YouTube")
+            logger.warning("  apt install nodejs  или  curl -fsSL https://deno.land/install.sh | sh")
+        try:
+            subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
+            _HAS_FFMPEG = True
+        except Exception:
             pass
-    if not _JS_RUNTIMES:
-        logger.warning("JS runtime не найден (node/deno) — установи для лучшей совместимости с YouTube")
-        logger.warning("  apt install nodejs  или  curl -fsSL https://deno.land/install.sh | sh")
-    try:
-        subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
-        _HAS_FFMPEG = True
-    except Exception:
-        pass
+        _runtime_ready = True
 
 
 def _update_ytdlp():
@@ -270,6 +279,10 @@ class _DownloadProgress:
 
     def hook(self, d):
         """progress_hook yt-dlp — вызывается из рабочего потока."""
+        if not self.active:
+            # Загрузку отменили (таймаут/выход): прерываем поток yt-dlp,
+            # иначе он продолжает качать файл в фоне после wait_for.
+            raise yt_dlp.utils.DownloadCancelled('download cancelled')
         st = d.get('status')
         if st == 'downloading':
             total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0

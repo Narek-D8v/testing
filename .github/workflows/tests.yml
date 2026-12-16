@@ -17,6 +17,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install pyflakes
+      - name: Run linter
+        run: python -m pyflakes *.py plugins downloaders tests scripts
       - name: Run unit tests
         env:
           API_ID: '1'

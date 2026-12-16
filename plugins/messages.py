@@ -114,13 +114,19 @@ async def mono_cmd(e):
 async def clean_cmd(e):
 
     limit = int(e.pattern_match.group(1) or 10)
+    if limit < 1 or limit > 1000:
+        await respond(e, ui.err("Допустимо от 1 до 1000 сообщений.", title="Очистка"))
+        return
     my_id = (await client.get_me()).id
     await e.delete()
     count = 0
     async for msg in client.iter_messages(e.chat_id, limit=limit):
         if msg.out or (msg.from_id and getattr(msg.from_id, 'user_id', None) == my_id):
-            await msg.delete()
-            count += 1
+            try:
+                await msg.delete()
+                count += 1
+            except Exception:
+                continue
             await asyncio.sleep(0.1)
     info = await client.send_message(e.chat_id, ui.ok(f"Удалено **{count}** своих сообщений"))
     await asyncio.sleep(3)
@@ -132,11 +138,17 @@ async def clean_cmd(e):
 async def purge_cmd(e):
 
     limit = int(e.pattern_match.group(1) or 10)
+    if limit < 1 or limit > 1000:
+        await respond(e, ui.err("Допустимо от 1 до 1000 сообщений.", title="Очистка"))
+        return
     await e.delete()
     count = 0
     async for msg in client.iter_messages(e.chat_id, limit=limit):
-        await msg.delete()
-        count += 1
+        try:
+            await msg.delete()
+            count += 1
+        except Exception:
+            continue
         await asyncio.sleep(0.04)
     info = await client.send_message(e.chat_id, ui.warn(f"Удалено **{count}** сообщений", title="Очистка"))
     await asyncio.sleep(3)

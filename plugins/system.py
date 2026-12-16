@@ -3,11 +3,13 @@ import asyncio
 import datetime
 import os
 import re
+import sys
 import time
 
 from telethon import events
 
 from client import client
+from config import logger, MEDIA_DIR
 from core import db, state, owner_filter, respond
 from helpers import (resolve_peer, normalize_command_text, entity_label,
                      build_status_card)
@@ -88,7 +90,7 @@ async def status_cmd(e):
 async def time_cmd(e):
 
     now = datetime.datetime.now()
-    utc = datetime.datetime.utcnow()
+    utc = datetime.datetime.now(datetime.timezone.utc)
     week_days = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
     await respond(e, ui.card(
         "🕐 Время и дата",
@@ -183,15 +185,24 @@ async def restart_cmd(e):
         db.close()  # закрываем SQLite перед жёстким выходом
     except Exception:
         pass
-    # os._exit не выполняет atexit-хуки, поэтому bot.lock снимаем явно —
-    # иначе следующий старт принял бы свой же файл за второй экземпляр
+    # Снимаем только СВОЙ bot.lock (сверяем PID), иначе можно удалить
+    # блокировку другого экземпляра
     try:
         from config import LOCK_PATH
         if os.path.exists(LOCK_PATH):
-            os.remove(LOCK_PATH)
+            with open(LOCK_PATH, encoding='utf-8') as f:
+                if f.read().strip() == str(os.getpid()):
+                    os.remove(LOCK_PATH)
     except OSError:
         pass
-    os._exit(0)
+    # os.execv заменяет процесс новым запуском (на Windows — перезапускает),
+    # а не просто убивает бота. Если не вышло — выходим с кодом ошибки,
+    # чтобы супервизор (systemd/docker) поднял процесс заново.
+    try:
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    except Exception as ex:
+        logger.error(f"[restart] os.execv failed: {ex}")
+        os._exit(1)
 
 
 @client.on(events.NewMessage(pattern=r'!sudo(?:\s+(on|off)\s+(\S+))?\s*$', func=owner_filter))
@@ -244,14 +255,30 @@ async def sudo_cmd(e):
 @client.on(events.NewMessage(pattern=r'!status_reset$', func=owner_filter))
 async def status_reset_cmd(e):
     state.reset_stealth()
-    await respond(e, ui.ok("Выключены: cover, silent, shadow, lock, mute.", title="Режимы сброшены"))
+    await respond(e, ui.ok(
+        "Выключены: cover, silent, shadow, lock, mute, typing, autodel.",
+        title="Режимы сброшены"))
     db.bump_stat('cmds')
 
 
 @client.on(events.NewMessage(pattern=r'!resetdata$', func=owner_filter))
 async def resetdata_cmd(e):
 
+    # Собираем пути медиа из кэша ЛС до очистки БД и удаляем только файлы
+    # внутри MEDIA_DIR (в БД может оказаться любой путь).
+    base = os.path.abspath(MEDIA_DIR)
+    media_files = db.all_pm_media_files()
     db.clear_all()
+    removed = 0
+    for f in media_files:
+        try:
+            p = os.path.abspath(f)
+            if os.path.commonpath([base, p]) == base and os.path.isfile(p):
+                os.remove(p)
+                removed += 1
+        except (OSError, ValueError):
+            continue
+    state.reset_stealth()
     state.auto_reply_enabled = False
     state.auto_reply_text = '💫 Я автоответчик, хозяин скоро ответит! Спасибо за терпение 😘'
     state.ghost_mode = False
@@ -259,6 +286,7 @@ async def resetdata_cmd(e):
     state.afk_reason = ''
     state.sudo_users.clear()
     state._save()
-    await respond(e, ui.warn("База, автоответчик, AFK и sudo очищены.",
+    extra = f"\nУдалено медиафайлов: **{removed}**." if removed else ""
+    await respond(e, ui.warn("База, автоответчик, AFK, sudo и медиа из кэша ЛС очищены." + extra,
                              title="Данные сброшены"))
     db.bump_stat('cmds')

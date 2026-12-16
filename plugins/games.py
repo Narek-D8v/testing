@@ -85,9 +85,15 @@ async def rand_cmd(e):
                                  ui.rows(("Диапазон", f"`{lo}` … `{hi}`"),
                                          ("Результат", f"**{random.randint(lo, hi)}**"))))
     elif a:
+        n = int(a)
+        if n < 1:
+            await respond(e, ui.err("Одно число задаёт диапазон от 1 до N, а N должно быть ≥ 1.",
+                                     title="Случайное число",
+                                     hint="`!rand 10` или `!rand -5 5`"))
+            return
         await respond(e, ui.card("🎲 Случайное число",
-                                 ui.rows(("Диапазон", f"`1` … `{a}`"),
-                                         ("Результат", f"**{random.randint(1, int(a))}**"))))
+                                 ui.rows(("Диапазон", f"`1` … `{n}`"),
+                                         ("Результат", f"**{random.randint(1, n)}**"))))
     else:
         await respond(e, ui.card("🎲 Случайное число",
                                  ui.rows(("Диапазон", "`1` … `100`"),
