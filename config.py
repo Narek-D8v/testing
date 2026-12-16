@@ -1,11 +1,21 @@
-import os
+import difflib
 import logging
+import logging.handlers
+import os
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+def _log_level(raw):
+    name = (raw or 'INFO').strip().upper()
+    return getattr(logging, name, logging.INFO)
+
+
+LOG_LEVEL = (os.environ.get('LOG_LEVEL') or 'INFO').strip().upper()
+logging.basicConfig(level=_log_level(LOG_LEVEL),
+                    format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 
@@ -24,13 +34,93 @@ def _int_env(name, default):
 # чтобы не зависеть от текущей рабочей директории процесса.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOCK_PATH = os.path.join(BASE_DIR, 'bot.lock')
+# Лог пишется в файл с ротацией (см. setup_file_logging), чтобы история
+# не пропадала после перезапуска на хостинге.
+LOG_FILE = os.environ.get('LOG_FILE') or os.path.join(BASE_DIR, 'logs', 'bot.log')
 
 API_ID = os.environ.get('API_ID')
 API_HASH = os.environ.get('API_HASH')
 PORT = _int_env('PORT', 8080)
+HOST = os.environ.get('HOST', '0.0.0.0')
 STRING_SESSION = os.environ.get('STRING_SESSION')
 OWNER_ID_RAW = os.environ.get('OWNER_ID')
 MEDIA_DIR = os.environ.get('MEDIA_DIR', './media')
+# Путь к базе. Вынесен в конфиг, чтобы тесты могли подставить временный файл.
+DB_PATH = os.environ.get('DB_PATH') or 'userbot.db'
+
+# Все переменные окружения, которые читает проект. Нужны для warn_unknown_env:
+# опечатка в .env иначе молча даёт значение по умолчанию.
+KNOWN_ENV_KEYS = frozenset({
+    'API_ID', 'API_HASH', 'OWNER_ID', 'STRING_SESSION',
+    'PORT', 'HOST', 'WEB_TOKEN', 'LOG_FILE', 'LOG_LEVEL', 'DB_PATH',
+    'MEDIA_DIR', 'MAX_FILE_SIZE_MB', 'BOT_LANG', 'UPDATE_YTDLP',
+    'NOTIFY_BOT_TOKEN', 'NOTIFY_CHAT_ID', 'NOTIFY_ONLINE_WATCH',
+    'NOTIFY_SESSIONS', 'NOTIFY_PROTECT', 'NOTIFY_PM_DELETE', 'NOTIFY_PM_EDIT',
+    'NOTIFY_PM_MEDIA', 'NOTIFY_ERRORS',
+    'ONWATCH_MIN_INTERVAL', 'ONWATCH_FIRE_COOLDOWN', 'ONWATCH_REENTRY_MIN_GAP',
+    'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_FALLBACK_MODELS',
+    'OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'AI_TEMPERATURE',
+    'AI_MAX_HISTORY', 'AI_AUTO_COOLDOWN', 'AI_TTS_VOICE',
+    'AI_HISTORY_PER_PEER', 'AI_HISTORY_TOTAL', 'AI_REACTIONS',
+    'PROXY', 'PROXY_LIST', 'YOUTUBE_COOKIES', 'COOKIES_B64',
+})
+
+
+def setup_file_logging(path=None):
+    """Добавить запись логов в файл с ротацией (5 МБ × 3 файла).
+
+    Вызывается при запуске бота, а не при импорте: тесты и линтеры не
+    должны создавать logs/ в проекте. Возвращает True, если обработчик
+    добавлен."""
+    target = path or LOG_FILE
+    root = logging.getLogger()
+    for h in root.handlers:
+        if isinstance(h, logging.handlers.RotatingFileHandler) and \
+                getattr(h, 'baseFilename', None) == os.path.abspath(target):
+            return True
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            target, maxBytes=5 * 1024 * 1024, backupCount=3, encoding='utf-8')
+    except OSError as ex:
+        logger.warning(f"Не удалось открыть лог-файл {target}: {ex}")
+        return False
+    handler.setFormatter(logging.Formatter(
+        '%(asctime)s - %(levelname)s - %(name)s - %(message)s'))
+    handler.setLevel(_log_level(LOG_LEVEL))
+    root.addHandler(handler)
+    return True
+
+
+def warn_unknown_env(env_path=None):
+    """Предупредить о неизвестных ключах в .env и возможных опечатках.
+
+    Читает только имена ключей (значения не логируются). Возвращает
+    список предупреждений — удобно проверять в тестах."""
+    path = env_path or os.path.join(BASE_DIR, '.env')
+    warnings = []
+    try:
+        with open(path, encoding='utf-8', errors='ignore') as f:
+            lines = f.readlines()
+    except OSError:
+        return warnings
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key = line.split('=', 1)[0].strip()
+        if not key or key.startswith('export '):
+            key = key[len('export '):].strip() if key.startswith('export ') else key
+        if not key or key in KNOWN_ENV_KEYS:
+            continue
+        close = difflib.get_close_matches(key, KNOWN_ENV_KEYS, n=1, cutoff=0.7)
+        if close:
+            msg = f".env: неизвестная переменная {key} — возможно, опечатка, имелось в виду {close[0]}"
+        else:
+            msg = f".env: неизвестная переменная {key} — бот её не использует"
+        warnings.append(msg)
+        logger.warning(msg)
+    return warnings
 
 def validate_config():
     """Проверка обязательных секретов при запуске, а не при импорте.
@@ -50,6 +140,7 @@ def validate_config():
         raise ValueError(
             'Неверная конфигурация. Укажите в .env: ' + '; '.join(errors)
         )
+    warn_unknown_env()
 
 
 try:
@@ -112,7 +203,8 @@ NOTIFY_PM_EDIT = _bool(os.environ.get('NOTIFY_PM_EDIT'), True)
 NOTIFY_PM_MEDIA = _bool(os.environ.get('NOTIFY_PM_MEDIA'), True)
 NOTIFY_ERRORS = _bool(os.environ.get('NOTIFY_ERRORS'), True)
 
-# Токен веб-панели /stats: задан — доступ по ?token=... или X-Token;
+# Токен веб-панели /stats: задан — доступ по заголовку X-Token
+# (в URL токен не принимаем, чтобы он не попадал в логи);
 # пуст — только с localhost.
 WEB_TOKEN = os.environ.get('WEB_TOKEN', '').strip()
 

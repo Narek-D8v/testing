@@ -2,14 +2,14 @@ import asyncio
 import time
 from collections import defaultdict
 
-from config import OWNER_ID, MAX_FILE_SIZE_MB, logger
+from config import OWNER_ID, MAX_FILE_SIZE_MB, DB_PATH, logger
 from downloaders import set_max_file_size
 from storage import Storage
 from utils import fmt_time
 
 set_max_file_size(MAX_FILE_SIZE_MB)
 
-db = Storage()
+db = Storage(DB_PATH)
 _log = logger
 
 

@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 import asyncio
+import re
 
 from telethon import events
 
 from client import client
 from core import db, state, owner_filter, respond
+from helpers import normalize_command_text, resolve_peer
 import ui
 
 
@@ -163,18 +165,109 @@ async def delay_cmd(e):
     db.bump_stat('cmds')
 
 
-@client.on(events.NewMessage(pattern=r'!readreceipt(?:\s+(on|off))?$', func=owner_filter))
+@client.on(events.NewMessage(pattern=r'!readreceipt(?:\s+\S+)?(?:\s+\S+)?$', func=owner_filter))
 async def readreceipt_cmd(e):
+    """Отметка прочитанным только в ЛС из белого списка.
 
-    arg = e.pattern_match.group(1)
-    if arg == 'off':
-        state.set_readreceipt(False)
-        await respond(e, ui.card("👁️ Прочтение",
-                                 ui.rows(("Статус", "выключено ❌"),
-                                         ("Что делает", "сообщения остаются непрочитанными"))))
+    `!readreceipt on|off` — глобальный переключатель, `add`/`del @user|ID` —
+    добавить/убрать чат, `list` — показать список, `clear` — очистить.
+    """
+    text, _ = normalize_command_text(e)
+    g = re.match(r'!readreceipt(?:\s+(\S+)(?:\s+(\S+))?)?\s*$',
+                 text, re.IGNORECASE)
+    action = g.group(1).lower() if g and g.group(1) else None
+    target = g.group(2) if g else None
+
+    def _hint():
+        return '`!readreceipt add @user|ID` · `!readreceipt del @user|ID` · `!readreceipt list`'
+
+    if action in (None, 'on', 'off'):
+        enabled = action != 'off'
+        state.set_readreceipt(enabled)
+        count = len(db.get_readreceipt_chats())
+        if enabled:
+            body = ui.rows(("Статус", "включено ✅"),
+                           ("Чатов в белом списке", f"`{count}`"),
+                           ("Что делает", "отмечает прочитанными только ЛС из списка"))
+            footer = _hint()
+        else:
+            body = ui.rows(("Статус", "выключено ❌"),
+                           ("Что делает", "сообщения остаются непрочитанными"))
+            footer = None
+        await respond(e, ui.card("👁️ Прочтение", body, hint=footer))
+        db.bump_stat('cmds')
+        return
+
+    if action == 'list':
+        chats = sorted(db.get_readreceipt_chats())
+        if chats:
+            lines = []
+            for cid in chats:
+                try:
+                    ent = await client.get_entity(cid)
+                    name = getattr(ent, 'first_name', '') or ''
+                    uname = f" @{ent.username}" if getattr(ent, 'username', None) else ''
+                    lines.append(f"• {name}{uname} (`{cid}`)")
+                except Exception:
+                    lines.append(f"• `{cid}`")
+            body = "\n".join(lines)
+        else:
+            body = "Белый список пуст — сообщения не отмечаются прочитанными."
+        await respond(e, ui.card("👁️ Белый список прочтения", body, hint=_hint()))
+        db.bump_stat('cmds')
+        return
+
+    if action == 'clear':
+        db.set_readreceipt_chats(set())
+        await respond(e, ui.ok("Белый список очищен: сообщения не отмечаются прочитанными.",
+                               title="Прочтение"))
+        db.bump_stat('cmds')
+        return
+
+    if action not in ('add', 'del', 'remove'):
+        await respond(e, ui.usage('!readreceipt on|off',
+                                  '!readreceipt add @user|ID',
+                                  '!readreceipt del @user|ID',
+                                  '!readreceipt list | clear',
+                                  title="Прочтение"))
+        db.bump_stat('cmds')
+        return
+    if not target:
+        await respond(e, ui.usage('!readreceipt add @user|ID',
+                                  '!readreceipt del @user|ID',
+                                  title="Прочтение"))
+        db.bump_stat('cmds')
+        return
+
+    if action in ('del', 'remove') and target.lower() == 'all':
+        db.set_readreceipt_chats(set())
+        await respond(e, ui.ok("Белый список очищен: сообщения не отмечаются прочитанными.",
+                               title="Прочтение"))
+        db.bump_stat('cmds')
+        return
+
+    try:
+        ent = await resolve_peer(target)
+        cid = ent.id
+    except Exception as ex:
+        if target.lstrip('-').isdigit():
+            cid = int(target)
+        else:
+            await respond(e, ui.err(f"Не найден: `{target}` ({ex})", title="Прочтение",
+                                    hint="Формат: `!readreceipt add @username|ID`"))
+            db.bump_stat('cmds')
+            return
+
+    if action == 'add':
+        db.allow_readreceipt_chat(cid)
+        await respond(e, ui.ok(
+            ui.rows(("Чат", f"`{cid}`"),
+                    ("Что сделано", "добавлен в белый список прочтения")),
+            title="Чат добавлен"))
     else:
-        state.set_readreceipt(True)
-        await respond(e, ui.card("👁️ Прочтение",
-                                 ui.rows(("Статус", "включено ✅"),
-                                         ("Что делает", "сообщения отмечаются прочитанными"))))
+        db.disallow_readreceipt_chat(cid)
+        await respond(e, ui.ok(
+            ui.rows(("Чат", f"`{cid}`"),
+                    ("Что сделано", "убран из белого списка прочтения")),
+            title="Чат удалён"))
     db.bump_stat('cmds')

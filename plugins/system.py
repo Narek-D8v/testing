@@ -261,8 +261,16 @@ async def status_reset_cmd(e):
     db.bump_stat('cmds')
 
 
-@client.on(events.NewMessage(pattern=r'!resetdata$', func=owner_filter))
+@client.on(events.NewMessage(pattern=r'!resetdata(?:\s+(confirm|подтвердить))?$', func=owner_filter))
 async def resetdata_cmd(e):
+    confirmed = (e.pattern_match.group(1) or '').strip().lower()
+    if not confirmed:
+        await respond(e, ui.warn(
+            "Команда сотрёт базу, автоответчик, AFK, sudo и медиа из кэша ЛС.\n"
+            "Если уверен — отправь `!resetdata confirm`.",
+            title="Сброс данных"))
+        db.bump_stat('cmds')
+        return
 
     # Собираем пути медиа из кэша ЛС до очистки БД и удаляем только файлы
     # внутри MEDIA_DIR (в БД может оказаться любой путь).

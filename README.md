@@ -37,13 +37,17 @@ python main.py
 | `AI_TTS_VOICE` | Голос `!tts` (edge-tts), по умолч. `ru-RU-SvetlanaNeural` |
 | `AI_HISTORY_PER_PEER` / `AI_HISTORY_TOTAL` | Ретеншн истории ЛС для AI (по умолч. 1500 на чат / 50000 всего) |
 | `AI_REACTIONS` | Анализ эмодзи-реакций в ЛС, `1` по умолч. |
-| `WEB_TOKEN` | Токен для `GET /stats`; пусто — панель только с localhost |
+| `WEB_TOKEN` | Токен для `GET /stats` (только заголовок `X-Token`, в URL не принимается); пусто — панель только с localhost |
+| `LOG_FILE` / `LOG_LEVEL` | Файл лога с ротацией (по умолч. `logs/bot.log`, 5 МБ × 3 файла) и уровень (`INFO`) |
+| `DB_PATH` | Путь к базе SQLite (по умолч. `userbot.db`) |
 | `PROXY` | Прокси для скачивания: `http://…`, `socks5://…`, с авторизацией `http://user:pass@host:port` |
 | `PROXY_LIST` | Список прокси через запятую — пробуются по очереди |
 | `YOUTUBE_COOKIES` | Содержимое cookies.txt (Netscape) одной переменной; приоритетнее файла |
 | `COOKIES_B64` | То же в base64 |
 
 ## Команды
+
+Полный список команд с синтаксисом и примерами — в [docs/COMMANDS.md](docs/COMMANDS.md) (генерируется из `help_data.py`).
 
 ### Основные
 | Команда | Описание |
@@ -59,7 +63,7 @@ python main.py
 | `!info` | Информация о боте |
 | `!restart` | Перезагрузка |
 | `!ghost` | Ghost-режим (автоудаление команд) |
-| `!resetdata` | Сброс всех данных |
+| `!resetdata` / `!resetdata confirm` | Сброс всех данных (нужно подтверждение) |
 
 ### AI-помощник
 
@@ -98,7 +102,9 @@ python main.py
 | `!typing [on\|off]` | Показывать «печатает…» перед ответом |
 | `!autodel [on\|off] [сек]` | Автоудаление всех исходящих |
 | `!delay <сек>` | Задержка перед автоответом |
-| `!readreceipt [on\|off]` | Отмечать ЛС прочитанными |
+| `!readreceipt [on\|off]` | Отмечать прочитанными только ЛС из белого списка |
+| `!readreceipt add \| del @user\|ID` | Добавить чат в белый список / убрать из него |
+| `!readreceipt list` \| `clear` | Показать белый список / очистить его |
 | `!status_reset` | Сброс всех стелс-режимов |
 
 ### Профиль
@@ -312,8 +318,11 @@ python main.py
 
 ```
 ├── main.py          # Bootstrap: Flask /stats, стартовые задачи, загрузка плагинов
-├── plugins/         # Команды, сгруппированные по доменам (16 модулей)
-│   ├── ai.py        #   AI-анализ, редактура, OCR/TTS/кружки, автоответчик, реакции
+├── pm_watch.py      # Кэш ЛС, уведомления об удалениях/правках, медиа
+├── plugins/         # Команды, сгруппированные по доменам
+│   ├── ai.py        #   AI-анализ, автоответчик, реакции
+│   ├── ai_tools.py  #   Редактура (!rewrite/!fix/…), OCR/TTS/кружки
+│   ├── onwatch_cmd.py #  Команды !onwatch / !onwatchlist / !onwatchstatus / !onwatchlog
 │   ├── quest.py     #   интерактивный квест через Telegram Business
 │   ├── system.py    #   статус, пинг, sudo, рестарт…
 │   ├── stealth.py   #   ghost/cover/silent/shadow…
@@ -335,8 +344,9 @@ python main.py
 ├── rp_commands.py   # RP-команды (словари)
 ├── storage.py       # Хранилище (SQLite)
 ├── tests/           # Юнит-тесты: python -m unittest discover -s tests -v
-├── scripts/         # Ручные проверки (сеть): check_yt.py, check_wiki.py
-├── .github/workflows/tests.yml  # CI: install requirements + unit tests
+├── scripts/         # Ручные проверки (сеть) и генератор docs/COMMANDS.md
+├── docs/COMMANDS.md # Список команд (генерируется из help_data.py)
+├── .github/workflows/tests.yml  # CI: requirements + pyflakes + тесты + coverage (Python 3.11 и 3.14)
 ├── requirements.txt # Зависимости
 ├── build.sh         # Скрипт сборки для хостинга
 ├── .gitignore       # Секреты, сессии, БД и media в репозиторий не попадают

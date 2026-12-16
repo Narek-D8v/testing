@@ -18,12 +18,62 @@ _VALID_TABLES = frozenset({
 # Чёрный список ЛС для слежки за удалениями/правками (!pmwatch mute).
 # Хранится в saved_data как «id,id,...» — миграция схемы не нужна.
 PM_MUTED_KEY = '_pm_muted_chats'
+# Белый список ЛС для отметки прочитанными (!readreceipt).
+READRECEIPT_ALLOWED_KEY = '_readreceipt_allowed_chats'
 
 
 def _validate_table(table):
     if table not in _VALID_TABLES:
         raise ValueError(f"Invalid table name: {table}")
     return table
+
+
+def _add_column_if_missing(cur, table, column, ddl):
+    cur.execute(f'PRAGMA table_info({table})')
+    cols = {row[1] for row in cur.fetchall()}
+    if column not in cols:
+        cur.execute(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}')
+
+
+def _migrate_v1(cur):
+    """Колонки и индексы, добавленные после первой версии схемы."""
+    _add_column_if_missing(cur, 'pm_msg_cache', 'verified', 'INTEGER DEFAULT 1')
+    _add_column_if_missing(cur, 'pm_msg_cache', 'last_seen', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'pm_msg_cache', 'media_file', 'TEXT')
+    _add_column_if_missing(cur, 'pm_msg_cache', 'file_name', 'TEXT')
+    _add_column_if_missing(cur, 'pm_msg_cache', 'file_size', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch', 'last_fired', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch', 'status_since', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch', 'md', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch', 'fires', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch', 'last_source', 'TEXT')
+    _add_column_if_missing(cur, 'online_watch', 'last_error', 'TEXT')
+    _add_column_if_missing(cur, 'online_watch', 'last_activity', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch', 'last_exit', 'INTEGER DEFAULT 0')
+    _add_column_if_missing(cur, 'online_watch_log', 'source', 'TEXT')
+    _add_column_if_missing(cur, 'ai_msgs', 'msg_id', 'INTEGER')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_owlog_target_ts ON online_watch_log(target_id, ts)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_ai_msgs_peer ON ai_msgs(peer_id, date)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_ai_promises_peer_status '
+                'ON ai_promises(peer_id, status, created_at)')
+    cur.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_msgs_peer_msg '
+        'ON ai_msgs(peer_id, msg_id) WHERE msg_id IS NOT NULL'
+    )
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_pm_msg_id ON pm_msg_cache(msg_id)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_pm_chat_date ON pm_msg_cache(chat_id, date)')
+
+
+def _migrate_v2(cur):
+    """Индекс по дате для ретеншна pm_msg_cache (clean_pm_cache)."""
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_pm_cache_date ON pm_msg_cache(date)')
+
+
+# (версия, функция). Порядок по возрастанию; версия = PRAGMA user_version.
+_MIGRATIONS = (
+    (1, _migrate_v1),
+    (2, _migrate_v2),
+)
 
 
 class Storage:
@@ -180,59 +230,69 @@ class Storage:
                     note TEXT DEFAULT ''
                 );
             ''')
-            # Миграция для существующих баз: добавляем отсутствующие колонки
-            cur.execute('PRAGMA table_info(pm_msg_cache)')
-            cols = {row[1] for row in cur.fetchall()}
-            if 'verified' not in cols:
-                cur.execute('ALTER TABLE pm_msg_cache ADD COLUMN verified INTEGER DEFAULT 1')
-            if 'last_seen' not in cols:
-                cur.execute('ALTER TABLE pm_msg_cache ADD COLUMN last_seen INTEGER DEFAULT 0')
-            if 'media_file' not in cols:
-                cur.execute('ALTER TABLE pm_msg_cache ADD COLUMN media_file TEXT')
-            if 'file_name' not in cols:
-                cur.execute('ALTER TABLE pm_msg_cache ADD COLUMN file_name TEXT')
-            if 'file_size' not in cols:
-                cur.execute('ALTER TABLE pm_msg_cache ADD COLUMN file_size INTEGER DEFAULT 0')
-            # Миграция online_watch: кулдаун последней отправки уведомления
-            cur.execute('PRAGMA table_info(online_watch)')
-            ocols = {row[1] for row in cur.fetchall()}
-            if 'last_fired' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN last_fired INTEGER DEFAULT 0')
-            if 'status_since' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN status_since INTEGER DEFAULT 0')
-            if 'md' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN md INTEGER DEFAULT 0')
-            if 'fires' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN fires INTEGER DEFAULT 0')
-            if 'last_source' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN last_source TEXT')
-            if 'last_error' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN last_error TEXT')
-            if 'last_activity' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN last_activity INTEGER DEFAULT 0')
-            if 'last_exit' not in ocols:
-                cur.execute('ALTER TABLE online_watch ADD COLUMN last_exit INTEGER DEFAULT 0')
-            cur.execute('PRAGMA table_info(online_watch_log)')
-            lcols = {row[1] for row in cur.fetchall()}
-            if 'source' not in lcols:
-                cur.execute('ALTER TABLE online_watch_log ADD COLUMN source TEXT')
-            cur.execute('CREATE INDEX IF NOT EXISTS idx_owlog_target_ts ON online_watch_log(target_id, ts)')
-            # Миграция AI-истории: msg_id появился позже, на нём уникальность
-            # (повторный !sync не должен дублировать сообщения).
-            cur.execute('PRAGMA table_info(ai_msgs)')
-            acols = {row[1] for row in cur.fetchall()}
-            if 'msg_id' not in acols:
-                cur.execute('ALTER TABLE ai_msgs ADD COLUMN msg_id INTEGER')
-            cur.execute('CREATE INDEX IF NOT EXISTS idx_ai_msgs_peer ON ai_msgs(peer_id, date)')
-            cur.execute('CREATE INDEX IF NOT EXISTS idx_ai_promises_peer_status '
-                        'ON ai_promises(peer_id, status, created_at)')
-            cur.execute(
-                'CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_msgs_peer_msg '
-                'ON ai_msgs(peer_id, msg_id) WHERE msg_id IS NOT NULL'
-            )
-            cur.execute('CREATE INDEX IF NOT EXISTS idx_pm_msg_id ON pm_msg_cache(msg_id)')
-            cur.execute('CREATE INDEX IF NOT EXISTS idx_pm_chat_date ON pm_msg_cache(chat_id, date)')
+            self._apply_migrations(cur)
             self.conn.commit()
+
+    def _apply_migrations(self, cur):
+        """Нумерованные миграции схемы через PRAGMA user_version.
+
+        Новую миграцию добавляют в конец _MIGRATIONS с версией на 1 больше.
+        Старые базы (user_version=0) проходят все шаги по порядку; шаги
+        идемпотентны, поэтому повторный запуск безопасен."""
+        cur.execute('PRAGMA user_version')
+        row = cur.fetchone()
+        current = int(row[0]) if row else 0
+        for version, migrate in _MIGRATIONS:
+            if version <= current:
+                continue
+            migrate(cur)
+            cur.execute(f'PRAGMA user_version = {int(version)}')
+            logger.info(f"[DB] применена миграция схемы v{version}")
+
+    def vacuum_if_needed(self, min_free_pages=1000, ratio=0.2):
+        """VACUUM, если в файле много свободных страниц (после массовых
+        удалений). Возвращает True, если сжатие выполнено."""
+        with self.lock:
+            cur = self.conn.cursor()
+            try:
+                cur.execute('PRAGMA freelist_count')
+                free = int(cur.fetchone()[0])
+                cur.execute('PRAGMA page_count')
+                total = int(cur.fetchone()[0])
+            except (sqlite3.Error, TypeError, ValueError):
+                return False
+            if total <= 0 or free < min_free_pages or free / total < ratio:
+                return False
+            try:
+                self.conn.execute('VACUUM')
+                return True
+            except sqlite3.Error as ex:
+                logger.debug(f"VACUUM: {ex}")
+                return False
+
+    def maintenance(self):
+        """Периодическая уборка: ретеншн логов/истории/кэша и VACUUM.
+        Возвращает словарь с числами для лога."""
+        result = {}
+        try:
+            result['watch_log'] = self.prune_online_watch_log()
+        except Exception as ex:
+            logger.debug(f"maintenance watch_log: {ex}")
+        try:
+            self.prune_ai_msgs()
+            result['ai_msgs'] = True
+        except Exception as ex:
+            logger.debug(f"maintenance ai_msgs: {ex}")
+        try:
+            self.clean_pm_cache()
+            result['pm_cache'] = True
+        except Exception as ex:
+            logger.debug(f"maintenance pm_cache: {ex}")
+        try:
+            result['vacuum'] = self.vacuum_if_needed()
+        except Exception as ex:
+            logger.debug(f"maintenance vacuum: {ex}")
+        return result
 
     # ── Generic helpers ──
 
@@ -972,6 +1032,41 @@ class Storage:
         except (TypeError, ValueError):
             return True
         return cid not in self.get_pm_muted_chats()
+
+    # ── Белый список ЛС (!readreceipt) ──
+
+    def get_readreceipt_chats(self):
+        """ID чатов, где сообщения отмечаются прочитанными."""
+        raw = self.get_saved(READRECEIPT_ALLOWED_KEY, '') or ''
+        out = set()
+        for part in str(raw).split(','):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                out.add(int(part))
+            except ValueError:
+                continue
+        return out
+
+    def set_readreceipt_chats(self, chat_ids):
+        ids = sorted({int(i) for i in chat_ids})
+        self.set_saved(READRECEIPT_ALLOWED_KEY, ','.join(str(i) for i in ids))
+        return set(ids)
+
+    def allow_readreceipt_chat(self, chat_id):
+        return self.set_readreceipt_chats(self.get_readreceipt_chats() | {int(chat_id)})
+
+    def disallow_readreceipt_chat(self, chat_id):
+        return self.set_readreceipt_chats(self.get_readreceipt_chats() - {int(chat_id)})
+
+    def readreceipt_chat_allowed(self, chat_id):
+        """Белый список: по умолчанию сообщения не отмечаются прочитанными."""
+        try:
+            cid = int(chat_id)
+        except (TypeError, ValueError):
+            return False
+        return cid in self.get_readreceipt_chats()
 
     def purge_pm_chat(self, chat_id):
         """Удаляет кэш сообщений чата. Возвращает пути медиафайлов —

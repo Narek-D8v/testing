@@ -7,22 +7,30 @@ on:
 jobs:
   unittest:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyflakes
+          pip install pyflakes coverage
       - name: Run linter
         run: python -m pyflakes *.py plugins downloaders tests scripts
-      - name: Run unit tests
+      - name: Check generated command docs
+        run: python scripts/gen_readme_commands.py --check
+      - name: Run unit tests with coverage
         env:
           API_ID: '1'
           API_HASH: 'test'
           OWNER_ID: '1'
-        run: python -m unittest discover -s tests -v
+        run: |
+          coverage run --source=. -m unittest discover -s tests -v
+          coverage report -m
