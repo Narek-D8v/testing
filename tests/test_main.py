@@ -15,7 +15,7 @@ os.environ.setdefault('OWNER_ID', '1')
 
 import config
 
-if config.DB_PATH == 'userbot.db':
+if config.DB_PATH == os.path.join(config.BASE_DIR, 'userbot.db'):
     config.DB_PATH = os.path.join(
         tempfile.mkdtemp(prefix='ubtest_db_'), 'userbot.db')
 
@@ -48,6 +48,11 @@ class TestStatsAuth(unittest.TestCase):
         self.main.WEB_TOKEN = ''
         self.assertEqual(self.client.get('/stats').status_code, 200)
         res = self.client.get('/stats', headers={'X-Forwarded-For': '8.8.8.8'})
+        self.assertEqual(res.status_code, 401)
+        # подделка локального адреса в X-Forwarded-For не должна давать доступ
+        res = self.client.get('/stats', headers={'X-Forwarded-For': '127.0.0.1'})
+        self.assertEqual(res.status_code, 401)
+        res = self.client.get('/stats', headers={'X-Real-IP': '127.0.0.1'})
         self.assertEqual(res.status_code, 401)
 
 

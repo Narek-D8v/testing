@@ -12,7 +12,7 @@ os.environ.setdefault('OWNER_ID', '1')
 
 import config
 
-if config.DB_PATH == 'userbot.db':
+if config.DB_PATH == os.path.join(config.BASE_DIR, 'userbot.db'):
     config.DB_PATH = os.path.join(
         tempfile.mkdtemp(prefix='ubtest_db_'), 'userbot.db')
 

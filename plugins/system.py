@@ -256,7 +256,7 @@ async def sudo_cmd(e):
 async def status_reset_cmd(e):
     state.reset_stealth()
     await respond(e, ui.ok(
-        "Выключены: cover, silent, shadow, lock, mute, typing, autodel.",
+        "Выключены: cover, silent, shadow, lock, mute, typing, autodel, readreceipt.",
         title="Режимы сброшены"))
     db.bump_stat('cmds')
 

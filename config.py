@@ -46,7 +46,11 @@ STRING_SESSION = os.environ.get('STRING_SESSION')
 OWNER_ID_RAW = os.environ.get('OWNER_ID')
 MEDIA_DIR = os.environ.get('MEDIA_DIR', './media')
 # Путь к базе. Вынесен в конфиг, чтобы тесты могли подставить временный файл.
-DB_PATH = os.environ.get('DB_PATH') or 'userbot.db'
+# Относительный путь считается от корня проекта, а не от текущей папки
+# процесса: иначе при запуске из другой директории открывалась новая пустая БД.
+_DB_PATH_RAW = (os.environ.get('DB_PATH') or 'userbot.db').strip() or 'userbot.db'
+DB_PATH = (_DB_PATH_RAW if os.path.isabs(_DB_PATH_RAW)
+           else os.path.join(BASE_DIR, _DB_PATH_RAW))
 
 # Все переменные окружения, которые читает проект. Нужны для warn_unknown_env:
 # опечатка в .env иначе молча даёт значение по умолчанию.

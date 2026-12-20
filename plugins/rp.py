@@ -5,7 +5,7 @@ from telethon import events
 
 from client import client
 from config import OWNER_ID, logger
-from core import db, state
+from core import db, state, spawn_task
 from helpers import safe_flood, shadow_delete_msg
 import ui
 
@@ -42,9 +42,9 @@ async def rp_outgoing_handler(event):
         sent = await safe_flood(lambda: event.reply(f"{action_text}\n{reply_text}"))
         logger.info(f"✅ RP: {user_name} -> {target_name} ({cmd_part}) | реплика: {'кастом' if custom_reply else 'рандом'}")
         if state.ghost_mode or state.shadow_enabled:
-            asyncio.create_task(shadow_delete_msg(sent))
+            spawn_task('rp_shadow_delete', shadow_delete_msg(sent))
         if state.autodel_enabled:
-            asyncio.create_task(shadow_delete_msg(sent, state.autodel_delay))
+            spawn_task('rp_autodel', shadow_delete_msg(sent, state.autodel_delay))
         db.bump_stat('cmds')
     except Exception as e:
         logger.error(f"RP error: {e}")

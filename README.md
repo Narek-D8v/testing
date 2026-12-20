@@ -37,9 +37,9 @@ python main.py
 | `AI_TTS_VOICE` | Голос `!tts` (edge-tts), по умолч. `ru-RU-SvetlanaNeural` |
 | `AI_HISTORY_PER_PEER` / `AI_HISTORY_TOTAL` | Ретеншн истории ЛС для AI (по умолч. 1500 на чат / 50000 всего) |
 | `AI_REACTIONS` | Анализ эмодзи-реакций в ЛС, `1` по умолч. |
-| `WEB_TOKEN` | Токен для `GET /stats` (только заголовок `X-Token`, в URL не принимается); пусто — панель только с localhost |
+| `WEB_TOKEN` | Токен для `GET /stats` (только заголовок `X-Token`, в URL не принимается); пусто — панель только с localhost. За reverse-proxy обязательно задай `WEB_TOKEN`: запросы с заголовками `X-Forwarded-For`/`Forwarded`/`X-Real-IP` без токена отклоняются |
 | `LOG_FILE` / `LOG_LEVEL` | Файл лога с ротацией (по умолч. `logs/bot.log`, 5 МБ × 3 файла) и уровень (`INFO`) |
-| `DB_PATH` | Путь к базе SQLite (по умолч. `userbot.db`) |
+| `DB_PATH` | Путь к базе SQLite (по умолч. `userbot.db` в корне проекта; относительный путь считается от корня проекта) |
 | `PROXY` | Прокси для скачивания: `http://…`, `socks5://…`, с авторизацией `http://user:pass@host:port` |
 | `PROXY_LIST` | Список прокси через запятую — пробуются по очереди |
 | `YOUTUBE_COOKIES` | Содержимое cookies.txt (Netscape) одной переменной; приоритетнее файла |
@@ -355,7 +355,7 @@ python main.py
 
 ## Статистика и тесты
 
-- `GET /stats` — JSON-дашборд (команды, треки onwatch, напоминания, размер media/).
+- `GET /stats` — JSON-дашборд (команды, треки onwatch, напоминания, размер media/). Без `WEB_TOKEN` доступен только с localhost и без proxy-заголовков.
 - Тесты: `python -m unittest discover -s tests -v`. Тесты не требуют `.env`
   (значения-заглушки задаёт `tests/test_downloaders.py`, а CI задаёт их через env).
 - Ответы AI приходят в Telegram HTML: `!vibe`, `!liar` и `!summary` запрашивают

@@ -17,7 +17,7 @@ from telethon.tl import types
 
 from client import client
 from config import MEDIA_DIR, logger
-from core import db
+from core import db, spawn_task
 from helpers import _pm_suppress_delete
 from notifier import notify
 
@@ -362,7 +362,7 @@ async def ensure_pm_delete_worker():
     global _pm_delete_worker_started
     if not _pm_delete_worker_started:
         _pm_delete_worker_started = True
-        asyncio.create_task(_pm_delete_worker())
+        spawn_task('pm_delete_worker', _pm_delete_worker())
         logger.info("[TASK] pm_delete_worker запущен (from handler)")
     else:
         logger.debug("[TASK] pm_delete_worker уже запущен")

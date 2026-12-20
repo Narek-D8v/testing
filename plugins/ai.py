@@ -37,7 +37,7 @@ from config import (
     OWNER_ID,
     logger,
 )
-from core import db, owner_filter, respond, state
+from core import db, owner_filter, respond, spawn_task, state
 from helpers import resolve_peer
 from notifier import notify
 import ui
@@ -467,7 +467,7 @@ async def ai_private_middleware(event):
         if state.ghost_mode or state.shadow_enabled or state.autodel_enabled:
             delay = state.autodel_delay if state.autodel_enabled else state.shadow_delay
             for sent in sent_msgs:
-                asyncio.create_task(_shadow_delete(sent, delay))
+                spawn_task('ai_shadow_delete', _shadow_delete(sent, delay))
         logger.info(f'🤖 AI автоответ ({prov}) → {uid}')
         db.bump_stat('cmds')
     except Exception as ex:
@@ -512,7 +512,7 @@ def _ensure_reaction_poll():
         return
     _reaction_poll_started = True
     try:
-        asyncio.create_task(_reaction_poll_loop())
+        spawn_task('ai_reaction_poll', _reaction_poll_loop())
         logger.info('[AI] Реакции: короткий опрос активен (каждые ~25 с)')
     except RuntimeError:
         _reaction_poll_started = False
@@ -591,7 +591,7 @@ async def _react_to_emojis(peer_id, msg_id, emojis):
     if not text:
         return
     for emoji in emojis:
-        asyncio.create_task(_process_reaction(peer_id, msg_id, emoji, text))
+        spawn_task('ai_reaction', _process_reaction(peer_id, msg_id, emoji, text))
 
 
 def _reaction_counts(update):
@@ -681,7 +681,7 @@ async def _reaction_poll_cycle():
                 continue
             new = _reaction_add(peer_id, msg.id, own & set(REACTION_PROMPTS))
             for emoji in new:
-                asyncio.create_task(_process_reaction(peer_id, msg.id, emoji, text))
+                spawn_task('ai_reaction', _process_reaction(peer_id, msg.id, emoji, text))
 
 
 # ────────────────────────────────────────────────────────────

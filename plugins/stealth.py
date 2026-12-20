@@ -258,16 +258,20 @@ async def readreceipt_cmd(e):
             db.bump_stat('cmds')
             return
 
+    # Режим выключен — добавление в список само по себе не начнёт отмечать
+    # прочитанным, поэтому показываем явную подсказку включить его.
+    off_hint = None if state.readreceipt_enabled else 'Режим выключен — включи `!readreceipt on`'
+
     if action == 'add':
         db.allow_readreceipt_chat(cid)
         await respond(e, ui.ok(
             ui.rows(("Чат", f"`{cid}`"),
                     ("Что сделано", "добавлен в белый список прочтения")),
-            title="Чат добавлен"))
+            title="Чат добавлен", hint=off_hint))
     else:
         db.disallow_readreceipt_chat(cid)
         await respond(e, ui.ok(
             ui.rows(("Чат", f"`{cid}`"),
                     ("Что сделано", "убран из белого списка прочтения")),
-            title="Чат удалён"))
+            title="Чат удалён", hint=off_hint))
     db.bump_stat('cmds')

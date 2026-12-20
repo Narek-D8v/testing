@@ -18,50 +18,58 @@ class BotState:
         self._load()
 
     def _load(self):
-        self.auto_reply_enabled = db.get_state('auto_reply_enabled', 'False') == 'True'
-        self.auto_reply_text = db.get_state('auto_reply_text',
-            '💫 Я автоответчик, хозяин скоро ответит! Спасибо за терпение 😘')
-        self.ghost_mode = db.get_state('ghost_mode', 'False') == 'True'
-        raw_afk = db.get_state('afk_start_time')
-        self.afk_start_time = float(raw_afk) if raw_afk else None
-        self.afk_reason = db.get_state('afk_reason', '')
-        self.bot_start_time = float(db.get_state('bot_start_time', str(time.time())))
+        stored = db.get_states()
 
-        self.cover_enabled = db.get_state('cover_enabled', 'False') == 'True'
-        self.silent_enabled = db.get_state('silent_enabled', 'False') == 'True'
-        self.shadow_enabled = db.get_state('shadow_enabled', 'False') == 'True'
-        self.shadow_delay = int(db.get_state('shadow_delay', '5'))
-        self.lock_enabled = db.get_state('lock_enabled', 'False') == 'True'
-        self.mute_enabled = db.get_state('mute_enabled', 'False') == 'True'
-        self.typing_enabled = db.get_state('typing_enabled', 'False') == 'True'
-        self.autodel_enabled = db.get_state('autodel_enabled', 'False') == 'True'
-        self.autodel_delay = int(db.get_state('autodel_delay', '10'))
-        self.reply_delay = int(db.get_state('reply_delay', '0'))
-        # Дефолт — True, как в reset_stealth(): обычный аккаунт читает входящие,
-        # иначе новые ЛС висят непрочитанными. Раньше дефолты расходились.
-        self.readreceipt_enabled = db.get_state('readreceipt_enabled', 'True') == 'True'
-        raw_sudo = db.get_state('sudo_users', '')
+        def val(key, default):
+            v = stored.get(key)
+            return default if v is None else v
+
+        self.auto_reply_enabled = val('auto_reply_enabled', 'False') == 'True'
+        self.auto_reply_text = val('auto_reply_text',
+            '💫 Я автоответчик, хозяин скоро ответит! Спасибо за терпение 😘')
+        self.ghost_mode = val('ghost_mode', 'False') == 'True'
+        raw_afk = val('afk_start_time', '')
+        self.afk_start_time = float(raw_afk) if raw_afk else None
+        self.afk_reason = val('afk_reason', '')
+        self.bot_start_time = float(val('bot_start_time', str(time.time())))
+
+        self.cover_enabled = val('cover_enabled', 'False') == 'True'
+        self.silent_enabled = val('silent_enabled', 'False') == 'True'
+        self.shadow_enabled = val('shadow_enabled', 'False') == 'True'
+        self.shadow_delay = int(val('shadow_delay', '5'))
+        self.lock_enabled = val('lock_enabled', 'False') == 'True'
+        self.mute_enabled = val('mute_enabled', 'False') == 'True'
+        self.typing_enabled = val('typing_enabled', 'False') == 'True'
+        self.autodel_enabled = val('autodel_enabled', 'False') == 'True'
+        self.autodel_delay = int(val('autodel_delay', '10'))
+        self.reply_delay = int(val('reply_delay', '0'))
+        # Дефолт — False: отмечать прочитанными только чаты из белого списка
+        # после явного включения (!readreceipt on). Дефолт совпадает с reset_stealth().
+        self.readreceipt_enabled = val('readreceipt_enabled', 'False') == 'True'
+        raw_sudo = val('sudo_users', '')
         self.sudo_users = set(int(x) for x in raw_sudo.split(',') if x.strip())
 
     def _save(self):
-        db.set_state('auto_reply_enabled', str(self.auto_reply_enabled))
-        db.set_state('auto_reply_text', self.auto_reply_text)
-        db.set_state('ghost_mode', str(self.ghost_mode))
-        db.set_state('afk_start_time', str(self.afk_start_time) if self.afk_start_time else '')
-        db.set_state('afk_reason', self.afk_reason)
-        db.set_state('bot_start_time', str(self.bot_start_time))
-        db.set_state('cover_enabled', str(self.cover_enabled))
-        db.set_state('silent_enabled', str(self.silent_enabled))
-        db.set_state('shadow_enabled', str(self.shadow_enabled))
-        db.set_state('shadow_delay', str(self.shadow_delay))
-        db.set_state('lock_enabled', str(self.lock_enabled))
-        db.set_state('mute_enabled', str(self.mute_enabled))
-        db.set_state('typing_enabled', str(self.typing_enabled))
-        db.set_state('autodel_enabled', str(self.autodel_enabled))
-        db.set_state('autodel_delay', str(self.autodel_delay))
-        db.set_state('reply_delay', str(self.reply_delay))
-        db.set_state('readreceipt_enabled', str(self.readreceipt_enabled))
-        db.set_state('sudo_users', ','.join(str(x) for x in self.sudo_users))
+        db.set_states({
+            'auto_reply_enabled': self.auto_reply_enabled,
+            'auto_reply_text': self.auto_reply_text,
+            'ghost_mode': self.ghost_mode,
+            'afk_start_time': self.afk_start_time if self.afk_start_time else '',
+            'afk_reason': self.afk_reason,
+            'bot_start_time': self.bot_start_time,
+            'cover_enabled': self.cover_enabled,
+            'silent_enabled': self.silent_enabled,
+            'shadow_enabled': self.shadow_enabled,
+            'shadow_delay': self.shadow_delay,
+            'lock_enabled': self.lock_enabled,
+            'mute_enabled': self.mute_enabled,
+            'typing_enabled': self.typing_enabled,
+            'autodel_enabled': self.autodel_enabled,
+            'autodel_delay': self.autodel_delay,
+            'reply_delay': self.reply_delay,
+            'readreceipt_enabled': self.readreceipt_enabled,
+            'sudo_users': ','.join(str(x) for x in self.sudo_users),
+        })
 
     def toggle_auto_reply(self, state=None):
         if state is None:
@@ -160,7 +168,7 @@ class BotState:
         self.autodel_enabled = False
         self.autodel_delay = 10
         self.reply_delay = 0
-        self.readreceipt_enabled = True
+        self.readreceipt_enabled = False
         self._save()
 
 
@@ -172,6 +180,30 @@ reply_cooldown = {}
 _download_lock = asyncio.Lock()
 _watch_task = None
 _protect_task = None
+
+
+def spawn_task(name, coro):
+    """Фоновая задача с логированием исключения (а не молчаливой потерей).
+
+    Использует текущий event loop, а вне корутины (на старте main) — loop
+    клиента. Возвращает Task.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        from client import client as _client
+        loop = _client.loop
+    task = loop.create_task(coro)
+
+    def _done(t):
+        if t.cancelled():
+            return
+        ex = t.exception()
+        if ex is not None:
+            _log.error(f"[TASK] {name} завершилась с ошибкой: {ex}", exc_info=ex)
+
+    task.add_done_callback(_done)
+    return task
 
 
 class _NoopMessage:

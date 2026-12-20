@@ -19,7 +19,7 @@ from utils import fmt_time
 from downloaders import set_max_file_size
 from rp_commands import RP_COMMANDS, format_rp_action, get_rp_reply
 import core
-from core import db, state, reply_cooldown
+from core import db, state, reply_cooldown, spawn_task
 import pm_watch
 
 from helpers import safe_flood, shadow_delete_msg
@@ -134,12 +134,17 @@ def stats_route():
             return {'error': 'unauthorized'}, 401
     else:
         # Токен не задан — только локальные запросы. За reverse-proxy
-        # remote_addr тоже 127.0.0.1, поэтому проверяем X-Forwarded-For.
+        # remote_addr тоже 127.0.0.1, а любой клиент может подставить
+        # X-Forwarded-For: 127.0.0.1 и обойти проверку по значению заголовка.
+        # Поэтому наличие любого прокси-заголовка = запрос не от локального
+        # клиента: без WEB_TOKEN отказываем (подставить «пустой» заголовок
+        # прокси-клиент не может, а свой XFF он может только сам себе закрыть
+        # доступ — это безопасно).
         remote = request.remote_addr or ''
         if remote not in ('127.0.0.1', '::1'):
             return {'error': 'unauthorized: задай WEB_TOKEN в .env'}, 401
-        xff = (request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
-        if xff and xff not in ('127.0.0.1', '::1'):
+        proxy_headers = ('X-Forwarded-For', 'Forwarded', 'X-Real-IP', 'X-Forwarded-Host')
+        if any(request.headers.get(h) for h in proxy_headers):
             return {'error': 'unauthorized: задай WEB_TOKEN в .env'}, 401
     s = db.all_stats()
     media_bytes = 0
@@ -230,8 +235,8 @@ async def private_handler(event):
     if state.readreceipt_enabled and db.readreceipt_chat_allowed(event.chat_id):
         try:
             await client.send_read_acknowledge(event.chat_id, event.message)
-        except Exception:
-            pass
+        except Exception as ex:
+            logger.debug(f"Readreceipt error for {event.chat_id}: {ex}")
 
     if event.reply_to_msg_id and not event.out:
         try:
@@ -253,9 +258,9 @@ async def private_handler(event):
                     sent = await safe_flood(lambda: event.reply(f"{action_text}\n{reply_text}"))
                     logger.info(f"✅ RP (in): {user_name} -> {target_name} ({cmd_part})")
                     if state.ghost_mode or state.shadow_enabled:
-                        asyncio.create_task(shadow_delete_msg(sent))
+                        spawn_task('shadow_delete', shadow_delete_msg(sent))
                     if state.autodel_enabled:
-                        asyncio.create_task(shadow_delete_msg(sent, state.autodel_delay))
+                        spawn_task('autodel', shadow_delete_msg(sent, state.autodel_delay))
                     db.bump_stat('cmds')
                     return
         except Exception as e:
@@ -273,9 +278,9 @@ async def private_handler(event):
                     await asyncio.sleep(0.8)
             sent = await safe_flood(lambda: event.reply(f"😴 Хозяин AFK уже **{dur}**{reason_part}"))
             if state.ghost_mode or state.shadow_enabled:
-                asyncio.create_task(shadow_delete_msg(sent))
+                spawn_task('shadow_delete', shadow_delete_msg(sent))
             if state.autodel_enabled:
-                asyncio.create_task(shadow_delete_msg(sent, state.autodel_delay))
+                spawn_task('autodel', shadow_delete_msg(sent, state.autodel_delay))
             # AFK-ответ уже ушёл — автоответчик не должен дублировать его тем же
             # собеседникам (раньше приходили два сообщения подряд)
             return
@@ -294,9 +299,9 @@ async def private_handler(event):
                     await asyncio.sleep(0.8)
             sent = await safe_flood(lambda: event.reply(reply_text))
             if state.ghost_mode or state.shadow_enabled:
-                asyncio.create_task(shadow_delete_msg(sent))
+                spawn_task('shadow_delete', shadow_delete_msg(sent))
             if state.autodel_enabled:
-                asyncio.create_task(shadow_delete_msg(sent, state.autodel_delay))
+                spawn_task('autodel', shadow_delete_msg(sent, state.autodel_delay))
         elif silent_mode:
             logger.info(f"🔇 Silent — автоответ скрыт для {uid}")
 
@@ -309,20 +314,6 @@ from plugins.watch import connection_watcher, online_watcher
 from plugins.menu import handle_bot_callback, handle_bot_message
 from plugins.toolbox import reminder_worker
 
-
-def spawn_task(name, coro):
-    """Фоновая задача: исключение логируется, а не теряется молча."""
-    task = client.loop.create_task(coro)
-
-    def _done(t):
-        if t.cancelled():
-            return
-        ex = t.exception()
-        if ex is not None:
-            logger.error(f"[TASK] {name} завершилась с ошибкой: {ex}", exc_info=ex)
-
-    task.add_done_callback(_done)
-    return task
 
 if __name__ == "__main__":
     import glob as _glob

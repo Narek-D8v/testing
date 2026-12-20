@@ -102,6 +102,8 @@ class Storage:
         try:
             self.conn.execute('PRAGMA journal_mode=WAL')
             self.conn.execute('PRAGMA busy_timeout=5000')
+            # В WAL-режиме NORMAL безопасно и заметно быстрее полного fsync.
+            self.conn.execute('PRAGMA synchronous=NORMAL')
         except sqlite3.Error:
             pass
         self.lock = threading.Lock()
@@ -359,6 +361,24 @@ class Storage:
 
     def set_state(self, key, value):
         self._set('bot_state', key, str(value))
+
+    def get_states(self):
+        """Все ключи bot_state одним запросом (для BotState._load)."""
+        return self._get_all('bot_state')
+
+    def set_states(self, items):
+        """Записать несколько ключей bot_state одной транзакцией.
+
+        Раньше BotState._save вызывал 18 set_state подряд — это 18 коммитов
+        на каждое переключение режима. Здесь один commit на весь пакет.
+        """
+        rows = [(str(k), str(v)) for k, v in items.items()]
+        if not rows:
+            return
+        with self.lock:
+            self.conn.executemany(
+                'INSERT OR REPLACE INTO bot_state (key, value) VALUES (?, ?)', rows)
+            self.conn.commit()
 
     # ── Saved data ──
 

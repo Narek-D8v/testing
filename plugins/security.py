@@ -38,7 +38,7 @@ async def watch_cmd(e):
         except Exception as ex:
             logger.warning(f"Init sessions: {ex}")
 
-        core._watch_task = asyncio.create_task(sessions_monitor())
+        core._watch_task = core.spawn_task('sessions_monitor', sessions_monitor())
         db.set_state('watch_enabled', 'True')
         await respond(e, ui.card("👁️ Мониторинг сессий",
                                  ui.rows(("Статус", "включён ✅"),
@@ -224,7 +224,7 @@ async def protect_cmd(e):
                                          ("Интервал проверки", "`120с`")),
                                  footer="Уведомления о пропавших чатах — во внешний бот."))
 
-        core._protect_task = asyncio.create_task(protect_monitor())
+        core._protect_task = core.spawn_task('protect_monitor', protect_monitor())
         db.set_state('protect_enabled', 'True')
     else:
         if core._protect_task and not core._protect_task.done():
